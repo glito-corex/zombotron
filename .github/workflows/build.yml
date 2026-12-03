@@ -56,11 +56,11 @@ jobs:
         run: |
           R="$RUNNER_TEMP/ruffle"
           {
-            echo "=== FloatDuration ==="; grep -rn "FloatDuration" "$R/core" --include=*.rs | grep -E "struct|pub use|fn from_|impl From" | head -20
-            echo "=== SwfMovieData::from_data / with_movie ==="; grep -rn -A6 "pub fn from_data" "$R/core/common/src/tag_utils.rs" | head -30
-            grep -n -B1 -A4 "pub fn with_movie" "$R/core/src/builder.rs" | head -20
-            echo "=== tick / time_til_next_frame ==="; grep -n "pub fn tick\|pub fn time_til_next_frame\|pub fn needs_render" "$R/core/src/player.rs"
-            echo "=== for_window_unsafe ==="; sed -n 120,175p "$R/render/wgpu/src/backend.rs"
+            echo "=== Types clavier ==="
+            grep -rn -A14 "pub struct KeyDescriptor\|pub enum LogicalKey\|pub enum KeyLocation" "$R/core/src/events.rs" | head -80
+            grep -rn "KeyDown\|KeyUp\|TextInput" "$R/core/src/events.rs" | head
+            echo "=== PhysicalKey / NamedKey (variantes) ==="
+            grep -rn -A12 "pub enum PhysicalKey\|pub enum NamedKey" "$R/core" --include=*.rs | head -60
           } 2>&1 | tee "$RUNNER_TEMP/ruffle-api.txt"
 
       - name: Vérifier le SWF

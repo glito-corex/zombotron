@@ -12,6 +12,8 @@ use ruffle_core::{
 };
 use ruffle_render_wgpu::{backend::WgpuRenderBackend, target::SwapChainTarget};
 use url::Url;
+
+mod keys;
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalPosition},
@@ -145,8 +147,23 @@ impl ApplicationHandler for App {
                 };
                 s.player.lock().unwrap().handle_event(e);
             }
-            // TODO clavier : reprendre winit_to_ruffle_key_descriptor
-            // depuis ruffle/desktop/src/util.rs
+            WindowEvent::KeyboardInput { event, .. } => {
+                let key = keys::to_ruffle(&event);
+                let mut p = s.player.lock().unwrap();
+                match event.state {
+                    ElementState::Pressed => {
+                        p.handle_event(PlayerEvent::KeyDown { key });
+                        if let Some(text) = &event.text {
+                            for codepoint in text.chars().filter(|c| !c.is_control()) {
+                                p.handle_event(PlayerEvent::TextInput { codepoint });
+                            }
+                        }
+                    }
+                    ElementState::Released => {
+                        p.handle_event(PlayerEvent::KeyUp { key });
+                    }
+                }
+            }
             WindowEvent::RedrawRequested => {
                 s.player.lock().unwrap().render();
             }
