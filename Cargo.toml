@@ -9,7 +9,7 @@ edition = "2021"
 ruffle_core        = { git = "https://github.com/ruffle-rs/ruffle", tag = "__RUFFLE_TAG__" }
 ruffle_render_wgpu = { git = "https://github.com/ruffle-rs/ruffle", tag = "__RUFFLE_TAG__" }
 winit  = "0.30"
-wgpu   = { version = "__WGPU_VERSION__", default-features = false }
+wgpu   = "__WGPU_VERSION__"
 anyhow = "1"
 url    = "2"
 

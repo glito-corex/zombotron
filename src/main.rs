@@ -4,11 +4,11 @@
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use ruffle_core::{
     events::{MouseButton, PlayerEvent},
-    tag_utils::SwfMovie,
-    Player, PlayerBuilder, StageQuality, ViewportDimensions,
+    tag_utils::SwfMovieData,
+    FloatDuration, Player, PlayerBuilder, ViewportDimensions,
 };
 use ruffle_render_wgpu::{backend::WgpuRenderBackend, target::SwapChainTarget};
 use url::Url;
@@ -24,8 +24,8 @@ use winit::{
 static EMBEDDED_SWF: &[u8] = include_bytes!("../6673.swf");
 
 struct State {
+    player: Arc<Mutex<Player>>, // doit rester avant `window` (ordre de destruction)
     window: Arc<Window>,
-    player: Arc<Mutex<Player>>,
     last_tick: Instant,
     mouse: PhysicalPosition<f64>,
 }
@@ -65,15 +65,21 @@ impl ApplicationHandler for App {
         let size = window.inner_size();
 
         // GPU : DX12 d'abord (natif Windows), Vulkan en secours, GPU dédié prioritaire
-        let renderer = WgpuRenderBackend::<SwapChainTarget>::for_window(
-            window.clone(),
-            (size.width.max(1), size.height.max(1)),
-            wgpu::Backends::DX12 | wgpu::Backends::VULKAN,
-            wgpu::PowerPreference::HighPerformance,
-        )
+        // SAFETY : `window` vit au moins aussi longtemps que le player (voir ordre dans State)
+        let target = unsafe { wgpu::SurfaceTargetUnsafe::from_window(window.as_ref()) }
+            .expect("surface wgpu");
+        let renderer = unsafe {
+            WgpuRenderBackend::<SwapChainTarget>::for_window_unsafe(
+                target,
+                (size.width.max(1), size.height.max(1)),
+                wgpu::Backends::DX12 | wgpu::Backends::VULKAN,
+                wgpu::PowerPreference::HighPerformance,
+                None,
+            )
+        }
         .expect("init wgpu");
 
-        let movie = SwfMovie::from_data(
+        let movie = SwfMovieData::from_data(
             &self.swf,
             Url::parse("file:///game.swf").unwrap().to_string(),
             None,
@@ -83,7 +89,6 @@ impl ApplicationHandler for App {
         let player = PlayerBuilder::new()
             .with_renderer(renderer)
             .with_movie(movie)
-            .with_quality(StageQuality::High)
             .with_autoplay(true)
             // TODO audio : copier le backend cpal de ruffle/desktop/src/audio.rs
             // puis .with_audio(...) ici (sinon le jeu est muet).
@@ -164,7 +169,7 @@ impl ApplicationHandler for App {
         s.last_tick = now;
 
         let mut p = s.player.lock().unwrap();
-        p.tick(dt.as_secs_f64() * 1000.0);
+        p.tick(FloatDuration::from_secs(dt.as_secs_f64()));
         let next = p.time_til_next_frame();
         if p.needs_render() {
             s.window.request_redraw();
