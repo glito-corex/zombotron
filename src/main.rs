@@ -1,7 +1,8 @@
 // Pas de console sur Windows
 #![windows_subsystem = "windows"]
 
-use std::sync::{Arc, Mutex};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -26,6 +27,10 @@ use winit::{
 #[cfg(feature = "embed")]
 static EMBEDDED_SWF: &[u8] = include_bytes!("../6673.swf");
 
+fn lock(p: &Mutex<Player>) -> MutexGuard<'_, Player> {
+    p.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 struct State {
     player: Arc<Mutex<Player>>, // doit rester avant `window` (ordre de destruction)
     window: Arc<Window>,
@@ -36,7 +41,7 @@ struct State {
 /// Réglages lus dans `swfplayer.cfg` (à côté de l'exe), ex. :
 ///   backend=vulkan      (dx12 | vulkan | auto)
 ///   quality=medium      (low | medium | high | best)
-///   gpu=high            (high | low : GPU dédié ou intégré)
+///   gpu=high            (high | low | cpu : GPU dédié / intégré / rendu logiciel)
 struct Config {
     backends: wgpu::Backends,
     quality: StageQuality,
@@ -63,6 +68,11 @@ fn load_config() -> Config {
             ("quality", "best") => cfg.quality = StageQuality::Best,
             ("gpu", "high") => cfg.power = wgpu::PowerPreference::HighPerformance,
             ("gpu", "low") => cfg.power = wgpu::PowerPreference::LowPower,
+            // Expérimental : rendu logiciel (CPU + RAM) via le pilote Microsoft WARP
+            ("gpu", "cpu") => {
+                cfg.backends = wgpu::Backends::DX12;
+                std::env::set_var("WGPU_ADAPTER_NAME", "Microsoft Basic Render Driver");
+            }
             _ => {}
         }
     }
@@ -136,7 +146,7 @@ impl ApplicationHandler for App {
             // puis .with_audio(...) ici (sinon le jeu est muet).
             .build();
 
-        player.lock().unwrap().set_viewport_dimensions(ViewportDimensions {
+        lock(&player).set_viewport_dimensions(ViewportDimensions {
             width: size.width,
             height: size.height,
             scale_factor: window.scale_factor(),
@@ -159,7 +169,7 @@ impl ApplicationHandler for App {
                 if sz.width == 0 || sz.height == 0 {
                     return; // minimisé : rien à faire
                 }
-                s.player.lock().unwrap().set_viewport_dimensions(ViewportDimensions {
+                lock(&s.player).set_viewport_dimensions(ViewportDimensions {
                     width: sz.width,
                     height: sz.height,
                     scale_factor: s.window.scale_factor(),
@@ -167,7 +177,7 @@ impl ApplicationHandler for App {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 s.mouse = position;
-                s.player.lock().unwrap().handle_event(PlayerEvent::MouseMove {
+                lock(&s.player).handle_event(PlayerEvent::MouseMove {
                     x: position.x,
                     y: position.y,
                 });
@@ -184,11 +194,11 @@ impl ApplicationHandler for App {
                     ElementState::Pressed => PlayerEvent::MouseDown { x, y, button: b, index: None },
                     ElementState::Released => PlayerEvent::MouseUp { x, y, button: b },
                 };
-                s.player.lock().unwrap().handle_event(e);
+                lock(&s.player).handle_event(e);
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 let key = keys::to_ruffle(&event);
-                let mut p = s.player.lock().unwrap();
+                let mut p = lock(&s.player);
                 match event.state {
                     ElementState::Pressed => {
                         p.handle_event(PlayerEvent::KeyDown { key });
@@ -204,7 +214,8 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::RedrawRequested => {
-                s.player.lock().unwrap().render();
+                // Une erreur mémoire GPU ne ferme plus l'app : on saute la frame
+                let _ = catch_unwind(AssertUnwindSafe(|| lock(&s.player).render()));
             }
             _ => {}
         }
@@ -225,13 +236,16 @@ impl ApplicationHandler for App {
         let dt = now.duration_since(s.last_tick);
         s.last_tick = now;
 
-        let mut p = s.player.lock().unwrap();
-        p.tick(FloatDuration::from_secs(dt.as_secs_f64()));
-        let next = p.time_til_next_frame();
-        if p.needs_render() {
-            s.window.request_redraw();
-        }
-        drop(p);
+        let res = catch_unwind(AssertUnwindSafe(|| {
+            let mut p = lock(&s.player);
+            p.tick(FloatDuration::from_secs(dt.as_secs_f64()));
+            let next = p.time_til_next_frame();
+            if p.needs_render() {
+                s.window.request_redraw();
+            }
+            next
+        }));
+        let next = res.unwrap_or(Duration::from_millis(50));
         el.set_control_flow(ControlFlow::WaitUntil(now + next));
     }
 }
@@ -263,7 +277,21 @@ fn run() -> Result<()> {
 }
 
 fn main() {
-    std::panic::set_hook(Box::new(|info| report(&format!("Panic : {info}"))));
+    std::panic::set_hook(Box::new(|info| {
+        let msg = format!("Panic : {info}");
+        if msg.contains("Out of Memory") {
+            // non fatal : journalisé seulement (une fois)
+            static ONCE: std::sync::Once = std::sync::Once::new();
+            ONCE.call_once(|| {
+                let path = std::env::current_exe()
+                    .map(|p| p.with_file_name("swfplayer-oom.log"))
+                    .unwrap_or_else(|_| "swfplayer-oom.log".into());
+                let _ = std::fs::write(path, &msg);
+            });
+        } else {
+            report(&msg);
+        }
+    }));
     if let Err(e) = run() {
         report(&format!("Erreur : {e:?}"));
     }
