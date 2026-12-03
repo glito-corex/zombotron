@@ -279,15 +279,19 @@ fn run() -> Result<()> {
 fn main() {
     std::panic::set_hook(Box::new(|info| {
         let msg = format!("Panic : {info}");
-        if msg.contains("Out of Memory") {
-            // non fatal : journalisé seulement (une fois)
-            static ONCE: std::sync::Once = std::sync::Once::new();
-            ONCE.call_once(|| {
+        // Erreurs GPU non fatales (mémoire / texture invalide) : journalisées, sans boîte de dialogue
+        if msg.contains("Out of Memory") || msg.contains("Validation Error") || msg.contains("wgpu error") {
+            use std::io::Write;
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            static COUNT: AtomicUsize = AtomicUsize::new(0);
+            if COUNT.fetch_add(1, Ordering::Relaxed) < 30 {
                 let path = std::env::current_exe()
-                    .map(|p| p.with_file_name("swfplayer-oom.log"))
-                    .unwrap_or_else(|_| "swfplayer-oom.log".into());
-                let _ = std::fs::write(path, &msg);
-            });
+                    .map(|p| p.with_file_name("swfplayer-gpu.log"))
+                    .unwrap_or_else(|_| "swfplayer-gpu.log".into());
+                if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+                    let _ = writeln!(f, "{msg}\n---");
+                }
+            }
         } else {
             report(&msg);
         }
