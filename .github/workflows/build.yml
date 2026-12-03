@@ -50,6 +50,19 @@ jobs:
           sed -i "s/__RUFFLE_TAG__/$TAG/g; s/__WGPU_VERSION__/$WGPU/g" Cargo.toml
           cat Cargo.toml | head -25
 
+      - name: Diagnostic API Ruffle (aide au débogage)
+        shell: bash
+        continue-on-error: true
+        run: |
+          R="$RUNNER_TEMP/ruffle"
+          {
+            echo "=== FloatDuration ==="; grep -rn "FloatDuration" "$R/core" --include=*.rs | grep -E "struct|pub use|fn from_|impl From" | head -20
+            echo "=== SwfMovieData::from_data / with_movie ==="; grep -rn -A6 "pub fn from_data" "$R/core/common/src/tag_utils.rs" | head -30
+            grep -n -B1 -A4 "pub fn with_movie" "$R/core/src/builder.rs" | head -20
+            echo "=== tick / time_til_next_frame ==="; grep -n "pub fn tick\|pub fn time_til_next_frame\|pub fn needs_render" "$R/core/src/player.rs"
+            echo "=== for_window_unsafe ==="; sed -n 120,175p "$R/render/wgpu/src/backend.rs"
+          } 2>&1 | tee "$RUNNER_TEMP/ruffle-api.txt"
+
       - name: Vérifier le SWF
         shell: bash
         run: test -f 6673.swf || { echo "6673.swf manquant à la racine du dépôt"; exit 1; }

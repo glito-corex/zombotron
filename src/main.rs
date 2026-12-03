@@ -83,6 +83,7 @@ impl ApplicationHandler for App {
             &self.swf,
             Url::parse("file:///game.swf").unwrap().to_string(),
             None,
+            None,
         )
         .expect("SWF invalide");
 
