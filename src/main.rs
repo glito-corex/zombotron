@@ -180,10 +180,35 @@ impl ApplicationHandler for App {
     }
 }
 
-fn main() -> Result<()> {
+/// Écrit l'erreur dans swfplayer-error.log (à côté de l'exe) et l'affiche dans une boîte de dialogue
+fn report(msg: &str) {
+    let path = std::env::current_exe()
+        .map(|p| p.with_file_name("swfplayer-error.log"))
+        .unwrap_or_else(|_| "swfplayer-error.log".into());
+    let _ = std::fs::write(path, msg);
+    #[cfg(windows)]
+    {
+        #[link(name = "user32")]
+        extern "system" {
+            fn MessageBoxW(h: *mut core::ffi::c_void, text: *const u16, caption: *const u16, kind: u32) -> i32;
+        }
+        let text: Vec<u16> = msg.encode_utf16().chain(Some(0)).collect();
+        let cap: Vec<u16> = "swfplayer - erreur".encode_utf16().chain(Some(0)).collect();
+        unsafe { MessageBoxW(core::ptr::null_mut(), text.as_ptr(), cap.as_ptr(), 0x10) };
+    }
+}
+
+fn run() -> Result<()> {
     let swf = load_swf()?;
     let el = EventLoop::new()?;
     el.set_control_flow(ControlFlow::Wait);
     el.run_app(&mut App { swf, state: None })?;
     Ok(())
+}
+
+fn main() {
+    std::panic::set_hook(Box::new(|info| report(&format!("Panic : {info}"))));
+    if let Err(e) = run() {
+        report(&format!("Erreur : {e:?}"));
+    }
 }
