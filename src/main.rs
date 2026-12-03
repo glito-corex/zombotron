@@ -74,7 +74,7 @@ impl ApplicationHandler for App {
                 (size.width.max(1), size.height.max(1)),
                 wgpu::Backends::DX12 | wgpu::Backends::VULKAN,
                 wgpu::PowerPreference::HighPerformance,
-                None,
+                Some(Box::new(window.clone())),
             )
         }
         .expect("init wgpu");
