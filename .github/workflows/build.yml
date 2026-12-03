@@ -1,4 +1,4 @@
-name: Build swfplayer (Windows)
+name: Build SWF Player (Tauri, Windows)
 
 on:
   push:
@@ -6,13 +6,6 @@ on:
     tags: ["v*"]
   workflow_dispatch:
     inputs:
-      ruffle_tag:
-        description: "Tag Ruffle (vide ou 'latest' = dernière release)"
-        default: "latest"
-      embed:
-        description: "Intégrer 6673.swf dans l'exe"
-        type: boolean
-        default: true
       upx:
         description: "Compresser l'exe avec UPX"
         type: boolean
@@ -30,72 +23,65 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
 
-      - name: Résoudre la version de Ruffle et de wgpu
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          INPUT_TAG: ${{ inputs.ruffle_tag }}
-        run: |
-          set -euo pipefail
-          TAG="${INPUT_TAG:-latest}"
-          if [ "$TAG" = "latest" ]; then
-            TAG=$(gh api repos/ruffle-rs/ruffle/releases/latest --jq .tag_name)
-          fi
-          echo "Ruffle : $TAG"
-          git clone --depth 1 --branch "$TAG" https://github.com/ruffle-rs/ruffle "$RUNNER_TEMP/ruffle"
-          WGPU=$(grep -E '^wgpu *=' "$RUNNER_TEMP/ruffle/Cargo.toml" | head -1 | sed -E 's/.*"([0-9][^"]*)".*/\1/')
-          echo "wgpu   : $WGPU"
-          [ -n "$WGPU" ] || { echo "Version wgpu introuvable"; exit 1; }
-          sed -i "s/__RUFFLE_TAG__/$TAG/g; s/__WGPU_VERSION__/$WGPU/g" Cargo.toml
-          cat Cargo.toml | head -25
-
-      - name: Diagnostic API Ruffle (aide au débogage)
-        shell: bash
-        continue-on-error: true
-        run: |
-          R="$RUNNER_TEMP/ruffle"
-          {
-            echo "=== Types clavier ==="
-            grep -rn -A14 "pub struct KeyDescriptor\|pub enum LogicalKey\|pub enum KeyLocation" "$R/core/src/events.rs" | head -80
-            grep -rn "KeyDown\|KeyUp\|TextInput" "$R/core/src/events.rs" | head
-            echo "=== PhysicalKey / NamedKey (variantes) ==="
-            grep -rn -A12 "pub enum PhysicalKey\|pub enum NamedKey" "$R/core" --include=*.rs | head -60
-          } 2>&1 | tee "$RUNNER_TEMP/ruffle-api.txt"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
 
       - name: Vérifier le SWF
         shell: bash
         run: test -f 6673.swf || { echo "6673.swf manquant à la racine du dépôt"; exit 1; }
 
-      - name: Build release
+      - name: Télécharger Ruffle (version web auto-hébergée)
         shell: bash
         env:
-          INPUT_EMBED: ${{ inputs.embed }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "${INPUT_EMBED:-true}" = "false" ]; then
-            cargo build --release
-          else
-            cargo build --release --features embed
+          set -uo pipefail
+          D="$RUNNER_TEMP/ruffle-dl"; mkdir -p "$D"
+          # 1) dernière release stable ; 2) sinon la plus récente (nightly)
+          gh release download --repo ruffle-rs/ruffle --pattern '*web-selfhosted*.zip' --dir "$D" --clobber || true
+          if ! ls "$D"/*.zip >/dev/null 2>&1; then
+            TAG=$(gh release list --repo ruffle-rs/ruffle --limit 1 --json tagName --jq '.[0].tagName')
+            echo "Release stable sans build web, essai avec $TAG"
+            gh release download "$TAG" --repo ruffle-rs/ruffle --pattern '*web-selfhosted*.zip' --dir "$D" --clobber
           fi
+          ls -la "$D"
+          mkdir -p "$RUNNER_TEMP/ruffle-x" dist/ruffle
+          unzip -q "$D"/*.zip -d "$RUNNER_TEMP/ruffle-x"
+          SRC=$(dirname "$(find "$RUNNER_TEMP/ruffle-x" -name ruffle.js | head -1)")
+          [ -n "$SRC" ] || { echo "ruffle.js introuvable dans l'archive"; exit 1; }
+          cp -r "$SRC"/. dist/ruffle/
+          rm -f dist/ruffle/*.map          # inutile, allège l'exe
+          cp web/index.html dist/index.html
+          cp 6673.swf dist/6673.swf
+          du -sh dist/ruffle dist/6673.swf
+          ls dist/ruffle
+
+      - name: Build Tauri (exe seul, sans installateur)
+        shell: bash
+        run: npx --yes @tauri-apps/cli@2 build --no-bundle
 
       - name: UPX (optionnel)
         if: ${{ inputs.upx }}
         shell: bash
         run: |
           choco install upx -y
-          upx --best --lzma target/release/swfplayer.exe
+          upx --best --lzma src-tauri/target/release/swfplayer.exe
 
       - name: Taille de l'exe
         shell: bash
-        run: ls -lh target/release/swfplayer.exe
+        run: ls -lh src-tauri/target/release/swfplayer.exe
 
       - uses: actions/upload-artifact@v4
         with:
-          name: swfplayer-windows
-          path: target/release/swfplayer.exe
+          name: swfplayer-tauri-windows
+          path: src-tauri/target/release/swfplayer.exe
 
       - name: Publier une release (si tag vX.Y.Z)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: target/release/swfplayer.exe
+          files: src-tauri/target/release/swfplayer.exe
