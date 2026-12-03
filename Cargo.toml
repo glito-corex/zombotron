@@ -1,0 +1,40 @@
+[package]
+name = "swfplayer"
+version = "0.1.0"
+edition = "2021"
+
+# __RUFFLE_TAG__ et __WGPU_VERSION__ sont remplacés automatiquement par
+# .github/workflows/build.yml. En local, remplace-les à la main.
+[dependencies]
+ruffle_core        = { git = "https://github.com/ruffle-rs/ruffle", tag = "__RUFFLE_TAG__" }
+ruffle_render_wgpu = { git = "https://github.com/ruffle-rs/ruffle", tag = "__RUFFLE_TAG__" }
+winit  = "0.30"
+wgpu   = { version = "__WGPU_VERSION__", default-features = false }
+anyhow = "1"
+url    = "2"
+
+[features]
+# cargo build --release --features embed  -> le SWF est intégré dans l'exe (1 seul fichier)
+embed = []
+
+# ---------- Optimisation taille + perf ----------
+[profile.release]
+opt-level     = "s"      # petit binaire ; ruffle_* repassent en "3" ci-dessous
+lto           = "fat"
+codegen-units = 1
+panic         = "abort"
+strip         = true
+debug         = false
+incremental   = false
+
+# Le cœur de l'émulation et le rendu restent à fond côté vitesse
+[profile.release.package.ruffle_core]
+opt-level = 3
+[profile.release.package.ruffle_render_wgpu]
+opt-level = 3
+[profile.release.package.ruffle_render]
+opt-level = 3
+[profile.release.package.swf]
+opt-level = 3
+[profile.release.package.wgpu-hal]
+opt-level = 3
