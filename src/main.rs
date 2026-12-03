@@ -11,6 +11,7 @@ use ruffle_core::{
     FloatDuration, Player, PlayerBuilder, ViewportDimensions,
 };
 use ruffle_render_wgpu::{backend::WgpuRenderBackend, target::SwapChainTarget};
+use ruffle_render::quality::StageQuality;
 use url::Url;
 
 mod keys;
@@ -32,7 +33,44 @@ struct State {
     mouse: PhysicalPosition<f64>,
 }
 
+/// Réglages lus dans `swfplayer.cfg` (à côté de l'exe), ex. :
+///   backend=vulkan      (dx12 | vulkan | auto)
+///   quality=medium      (low | medium | high | best)
+///   gpu=high            (high | low : GPU dédié ou intégré)
+struct Config {
+    backends: wgpu::Backends,
+    quality: StageQuality,
+    power: wgpu::PowerPreference,
+}
+
+fn load_config() -> Config {
+    let mut cfg = Config {
+        backends: wgpu::Backends::DX12 | wgpu::Backends::VULKAN,
+        quality: StageQuality::Medium, // moins de VRAM que High (MSAA réduit)
+        power: wgpu::PowerPreference::HighPerformance,
+    };
+    let path = std::env::current_exe().map(|p| p.with_file_name("swfplayer.cfg"));
+    let Ok(text) = path.and_then(std::fs::read_to_string) else { return cfg };
+    for line in text.lines() {
+        let Some((k, v)) = line.split_once('=') else { continue };
+        match (k.trim().to_lowercase().as_str(), v.trim().to_lowercase().as_str()) {
+            ("backend", "dx12") => cfg.backends = wgpu::Backends::DX12,
+            ("backend", "vulkan") => cfg.backends = wgpu::Backends::VULKAN,
+            ("backend", "auto") => cfg.backends = wgpu::Backends::DX12 | wgpu::Backends::VULKAN,
+            ("quality", "low") => cfg.quality = StageQuality::Low,
+            ("quality", "medium") => cfg.quality = StageQuality::Medium,
+            ("quality", "high") => cfg.quality = StageQuality::High,
+            ("quality", "best") => cfg.quality = StageQuality::Best,
+            ("gpu", "high") => cfg.power = wgpu::PowerPreference::HighPerformance,
+            ("gpu", "low") => cfg.power = wgpu::PowerPreference::LowPower,
+            _ => {}
+        }
+    }
+    cfg
+}
+
 struct App {
+    cfg: Config,
     swf: Vec<u8>,
     state: Option<State>,
 }
@@ -74,8 +112,8 @@ impl ApplicationHandler for App {
             WgpuRenderBackend::<SwapChainTarget>::for_window_unsafe(
                 target,
                 (size.width.max(1), size.height.max(1)),
-                wgpu::Backends::DX12 | wgpu::Backends::VULKAN,
-                wgpu::PowerPreference::HighPerformance,
+                self.cfg.backends,
+                self.cfg.power,
                 Some(Box::new(window.clone())),
             )
         }
@@ -93,6 +131,7 @@ impl ApplicationHandler for App {
             .with_renderer(renderer)
             .with_movie(movie)
             .with_autoplay(true)
+            .with_quality(self.cfg.quality)
             // TODO audio : copier le backend cpal de ruffle/desktop/src/audio.rs
             // puis .with_audio(...) ici (sinon le jeu est muet).
             .build();
@@ -219,7 +258,7 @@ fn run() -> Result<()> {
     let swf = load_swf()?;
     let el = EventLoop::new()?;
     el.set_control_flow(ControlFlow::Wait);
-    el.run_app(&mut App { swf, state: None })?;
+    el.run_app(&mut App { cfg: load_config(), swf, state: None })?;
     Ok(())
 }
 

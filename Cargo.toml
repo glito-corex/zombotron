@@ -7,6 +7,7 @@ edition = "2021"
 # .github/workflows/build.yml. En local, remplace-les à la main.
 [dependencies]
 ruffle_core        = { git = "https://github.com/ruffle-rs/ruffle", tag = "__RUFFLE_TAG__" }
+ruffle_render      = { git = "https://github.com/ruffle-rs/ruffle", tag = "__RUFFLE_TAG__" }
 ruffle_render_wgpu = { git = "https://github.com/ruffle-rs/ruffle", tag = "__RUFFLE_TAG__" }
 winit  = "0.30"
 wgpu   = "__WGPU_VERSION__"
